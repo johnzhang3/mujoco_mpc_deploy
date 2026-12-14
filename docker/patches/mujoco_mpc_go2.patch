@@ -1,0 +1,52 @@
+diff --git a/mjpc/grpc/grpc_agent_util.cc b/mjpc/grpc/grpc_agent_util.cc
+index 29cc2f6..4b2e433 100644
+--- a/mjpc/grpc/grpc_agent_util.cc
++++ b/mjpc/grpc/grpc_agent_util.cc
+@@ -279,7 +279,6 @@ grpc::Status GetCostValuesAndWeights(
+ }
+ 
+ grpc::Status Reset(mjpc::Agent* agent, const mjModel* model, mjData* data) {
+-  agent->Reset();
+   // TODO(nimrod): This should be in the agent, no?
+   int home_id = mj_name2id(model, mjOBJ_KEY, "home");
+   if (home_id >= 0) {
+@@ -287,6 +286,9 @@ grpc::Status Reset(mjpc::Agent* agent, const mjModel* model, mjData* data) {
+   } else {
+     mj_resetData(model, data);
+   }
++  // Initialise the planner's nominal action with the keyframe controls, as the
++  // MJPC app does (app.cc: agent->Reset(dnew->ctrl)).
++  agent->Reset(data->ctrl);
+   agent->SetState(data);
+   return grpc::Status::OK;
+ }
+diff --git a/mjpc/tasks/quadruped/go2.xml b/mjpc/tasks/quadruped/go2.xml
+index 110a8fd..8a47b9b 100644
+--- a/mjpc/tasks/quadruped/go2.xml
++++ b/mjpc/tasks/quadruped/go2.xml
+@@ -10,7 +10,7 @@
+       <!-- <motor ctrlrange="-23.7 23.7"/> -->
+       <!-- <position kp="100" forcerange="-23.7 23.7"/> -->
+       <!-- <position kp="60" forcerange="-23.7 23.7"/> -->
+-      <general gainprm="60" biasprm="0 -60 -5"/>
++      <general biastype="affine" gainprm="60" biasprm="0 -60 -5"/>
+       <default class="abduction">
+         <joint axis="1 0 0" range="-1.0472 1.0472"/>
+         <general ctrlrange="-1.0472 1.0472"/>
+diff --git a/mjpc/utilities.cc b/mjpc/utilities.cc
+index 5c87cbf..8450b77 100644
+--- a/mjpc/utilities.cc
++++ b/mjpc/utilities.cc
+@@ -567,7 +567,11 @@ mjtNum Ground(const mjModel* model, const mjData* data, const mjtNum pos[3],
+                        bodyexclude, &geomid);
+ 
+   if (dist < 0) {  // SHOULD NOT OCCUR
+-    mju_error("no group 0 geom detected by raycast");
++    // Happens in diverged planner rollouts (NaN / far-below-floor states). Aborting
++    // here kills the gRPC agent_server; report a flat ground at z = 0 instead so the
++    // rollout just gets a high cost and is rejected by the line search.
++    mju_warning("no group 0 geom detected by raycast");
++    return 0;
+   }
+ 
+   return pos[2] + height_offset - dist;
